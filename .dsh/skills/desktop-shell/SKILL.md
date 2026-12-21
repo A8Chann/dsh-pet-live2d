@@ -493,6 +493,38 @@ if (!initial && !sawSoundFrame && isDesktopShell && isPhaseSoundOwner(...)) play
 顺带：挂载时**不要**再跑本机的相位桥（`PET_DESKTOP_DSH=none`）、**不要**解包随包宠物
 （宠物归 DSH 那边的插件管），否则两个壳会去写同一个 `%DSH_HOME%\pets`。
 
+### DSH 0.3.0-rc.4 起：WebServer 路由默认要认证，挂载模式必须显式匿名（3.7.2）
+
+- **症状**：点「桌面」后壳进程、托盘、透明窗、页面探针都正常，但桌面上没有任何宠物；
+  `/__desktop/ping` 里 `pets:[]`、`dsh.connected:false`，`/api/live2d-pet/catalog` 经壳代理
+  返回 **401**（或旧壳转发超时）。页面内模式正常，因为那是浏览器带登录态访问 DSH。
+- **根因**：rc4 的 `webServer.register()` 路由默认 `auth: 'required'`（不是旧版的公开）。
+  Desktop 的唯一凭据 `dsh-desktop-session` 只存在 Electron 主进程内存、不进入 renderer；
+  Web 的 Token 在浏览器 Cookie 里。`--attach` 的 Rust 裸 socket 转发两样都拿不到，DSH
+  直接回 401。
+- **修法**：插件 `buildRoutes()` 给全部 9 条路由显式 `auth: 'anonymous'`（`auth` 是
+  `WebRoute` 的正式字段）。安全边界没丢：每个 handler 自己的 `loopbackOnly()` 还在，
+  而且 DSH Connection 对匿名路由仍跑来源检查——Host 必须是回环/绑定地址/trustedHosts，
+  带 Origin 就必须与 Host 同 authority，`Sec-Fetch-Site: cross-site` 直接 403。
+  rc4 实测：无 Cookie 的 catalog/layer/settings 200、普通 `/api/sessions` 仍 401、
+  `Origin: http://evil.example` 403、`cross-site` 403、同源 200；挂载壳代理 catalog 200，
+  页面根 `data-layer="desktop"`、`visibility: visible`、canvas 600×600 且 `__errors=[]`。
+- **测试盲点**：`tools/browser-test/server.mjs` 挂的是 `buildRoutes()` 的裸 handler，不经过
+  DSH WebServer 认证；只跑套件永远发现不了这个 401。纯 node 回归 `test-host-route-auth.mjs`
+  钉 `auth` 与回环围栏，真实认证行为仍需在 DSH rc4 上直连验证（`probe-catalog` 只测宿主
+  对拍，也不覆盖认证）。
+- **本机开发链接（`link:`）的两个额外坑**：
+  1. 链接的 profile 没有平台子包 `node_modules`，`resolveDesktopBinary()` 会落到
+     `%DSH_HOME%\bin\dsh-pet-live2d-desktop.exe`（懒下载/旧版留下的托管副本）。它可能还是
+     几个月前的二进制；发布新版后要把它一起换成新 exe（或把平台子包装进 profile），
+     否则即使认证修好，跑的还是旧客户端/旧壳。正常 npm 安装先命中平台子包，不受影响。
+  2. 宿主半区（`lib/index.js`）不是客户端 HMR；DSH 自带 `dsh-hmr` 会在下一次 profile
+     recomposition 时替换已改动的链接包模块。开发时无需重启 DSH：改一下被 watch 的
+     `~/.dsh/profiles/<profile>/cordis.patch.yml`（注释即可）即可触发重载；重载前
+     `/api/live2d-pet/*` 仍是旧代码的 401。重载后若 `setMode('desktop')`，随后 `display`
+     会拉起当前解析到的那个二进制。测试时不要为「清旧进程」去杀用户正在用的实例，
+     先通过 `/layer` 切 `inline` 让插件自己收掉它。
+
 ## 显示层自愈：`spawn` 失败、挂错上游、地址别名（2026-10 #4 那一轮）
 
 三个都在 `dsh-live2d-pet/lib/display.js`（**JS 半区**，Rust 侧没有起子进程的代码）。

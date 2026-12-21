@@ -2175,7 +2175,12 @@ export function buildRoutes(hub, display, home) {
   if (typeof home === 'string' && home !== '') {
     routes.push(settingsRoute(home), soundRoute(home), soundsRoute(home), soundFileRoute(home))
   }
-  return routes
+  // DSH 0.3.0-rc.4 的 WebServer 路由默认要求认证（`auth: 'required'`）。桌面壳用
+  // `--attach` 直连本机回环 API，它拿不到 Electron 主进程专用的 dsh-desktop-session
+  // 凭据，也拿不到浏览器 Token 的 Cookie；不显式声明匿名就会 401（页面在、宠物空）。
+  // 这些路由只服务本机桌宠，每个 handler 另有 loopbackOnly() 守门；声明 anonymous 后
+  // DSH Connection 的 Host / Origin / Sec-Fetch-Site 来源检查仍然生效，跨站页面被拒。
+  return routes.map((route) => ({ auth: 'anonymous', ...route }))
 }
 
 export function apply(ctx) {

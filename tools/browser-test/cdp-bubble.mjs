@@ -194,26 +194,31 @@ check('画面里的番茄酱回到 0', ketchupGone === true,
 // 蛋包饭是左手的**表情**选择，不是这个动作的一部分：收掉番茄酱不能把它一起收掉。
 check('收掉番茄酱没有波及仍然选中的蛋包饭', ((await drawn('danbaofan')) ?? 0) > 0.5,
   'drawn(danbaofan)=' + (await drawn('danbaofan')))
-// 待机应该把身体接回去：被 Ketchup 写过的头部参数必须重新呼吸，而不是被钉死。
-// 对照动作发生之前的同一组跨度——绝对跨度小不代表被钉死（有些参数待机本来就不动）。
-// 直接盯着"动作写过的、同时待机也在驱动的"参数：ParamAngleX/Y 既在 Ketchup 的
-// 曲线里，也在待机的 89 个参数里。还原表如果在待机接回身体之后还留着它们，它们
-// 就会被钉死不动 —— 这一条就是"把身体交还出去"的直接证据。
+// 待机应该把身体接回去：被 Ketchup 写过的头部参数必须交还给引擎/视线，而不是被
+// 还原表钉死。注意本模型 idle 曲线驱动的是 Param_Angle_Rotation_* 等参数，
+// **并不直接写 ParamAngleX/Y**；后者来自视线控制器（需要指针事件）。所以判据读
+// releaseDebug().releaseKeys（行为不变量），不把"1.4 秒里恰好采样到头部在动"当证据。
 //
 // 不拿"最活跃的 N 个参数"做前后对比：刚加载完模型还在做入场/物理的大幅摆动
 // （实测有 291 的跨度），等到稳定下来那些参数本来就停在 0，前后根本不是同一件事。
-const idleAfter = await spreadOf(idleWatch)
-const detail = idleWatch.map((id, i) => id + ' ' + idleBefore[i].toFixed(3) + '->' + idleAfter[i].toFixed(3)).join('  ')
+// **不要拿"待机一定让 ParamAngleX/Y 动起来"当钉住判据**：本模型的 idle 写的是
+// Param_Angle_Rotation_* 等 89 个参数，不含 ParamAngleX/Y；它们只由视线控制器（跟随）
+// 和动作驱动。测试没移动指针时，X 常常恒为 0（2026-12-21 全套实测 X=0.0000、Y=26.6333
+// 而误报"被钉死"）；先前偶尔通过是因为动作淡出的尾巴还在写它们。
+// 直接断真正的不变量：还原表（releaseKeys）里不许出现任何被引擎/视线接管的头部参数。
+const afterKetchup = JSON.parse(await ev('JSON.stringify(window.__dshLive2dPet.releaseDebug())'))
+const pinnedHead = (afterKetchup.releaseKeys ?? []).filter((id) => /^Param(Angle|Body|Breath|Hair)/.test(id))
 const handed = await spreadOf(['ParamAngleX', 'ParamAngleY'])
-check('还原之后动作写过的头部参数被待机接回去（不再被钉死）',
-  handed.every((v) => v > 0.0005), 'ParamAngleX/Y 跨度=' + handed.map((v) => v.toFixed(4)).join('/'))
+check('还原之后动作写过的头部参数不在还原表里（交给待机/视线，不再被钉住）',
+  Array.isArray(afterKetchup.releaseKeys) && pinnedHead.length === 0,
+  '头部仍被钉住=' + JSON.stringify(pinnedHead) + ' ParamAngleX/Y 跨度=' + handed.map((v) => v.toFixed(4)).join('/'))
 console.log('  动作之后：data-motion=' + await ev('document.querySelector("[data-dsh-live2d-pet]").getAttribute("data-motion")')
   + ' 引擎在飞的动作数=' + await ev('window.__dshLive2dPet.blending()')
   + ' 还原表=' + JSON.stringify(JSON.parse(await ev('JSON.stringify(window.__dshLive2dPet.releaseDebug())')).release))
 console.log('  动作之后还在动的参数 ' + (await movers(5)).map((p) => p[0] + '=' + p[1].toFixed(3)).join(' '))
-// 上方 idleBefore/idleAfter 只作参考打印：加载完模型还在做入场/物理的大幅摆动，
+// 上方 idleBefore 只作参考打印：加载完模型还在做入场/物理的大幅摆动，
 // 拿那一刻"最活跃的参数"当探针，和稳定之后根本不是同一件事（实测 291 -> 0）。
-// 真正的判据是上面那条 ParamAngleX/Y。
+// 真正的判据是上面那条：releaseKeys 不得包含引擎/视线接管的 ParamAngle* 等。
 
 // (8) **同时**选两个动作 —— 用户报的那一条。
 //     一次只有一个动作在播（desired 只认第一个带 motion 的槽位），但两个槽位都
@@ -262,12 +267,17 @@ await clickSlot('lhand', '蛋包饭')
 await sleep(600)
 await clickSlot('rhand', '挤番茄酱')
 await until(async () => ((await drawn('ji')) ?? 0) > 0.5, 20, 200)
+// ji（酱挤出来）>0.5 不代表嘴已经张开：ParamMouthOpenY 有独立缓动，固定某个时刻读
+// 会抓到 0.006 的起始值（2026-12-21 单跑实测）而把后面的还原判成假红。按期望值轮询。
+const mouthOpened = await until(async () => ((await drawn('ParamMouthOpenY')) ?? 0) > 0.1, 25, 150)
 const mouthOpen = await drawn('ParamMouthOpenY')
 await clickSlot('rhand', null)
 await until(async () => ((await drawn('ji')) ?? 1) < 0.05)
+const mouthClosedEnough = await until(async () => ((await drawn('ParamMouthOpenY')) ?? 1) < 0.3, 25, 150)
 const mouthClosed = await drawn('ParamMouthOpenY')
 check('挤番茄酱收回之后嘴闭上（动作写过的 ParamMouthOpenY 必须被还原）',
-  (mouthClosed ?? 0) < 0.3 && (mouthOpen ?? 0) > (mouthClosed ?? 0) + 0.1,
+  mouthOpened === true && mouthClosedEnough === true && (mouthClosed ?? 0) < 0.3
+  && (mouthOpen ?? 0) > (mouthClosed ?? 0) + 0.1,
   '起始 ' + mouthRest + ' 挤的时候 ' + mouthOpen + ' 收回后 ' + mouthClosed)
 
 // ⚠️ 上面那段（11）重载了页面 —— 面板是关着的，后面要用面板必须先重新打开，

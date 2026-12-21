@@ -20,7 +20,7 @@ const argOf = (flag, fallback) => {
   return at >= 0 && argv[at + 1] !== undefined ? argv[at + 1] : fallback
 }
 const UPSTREAM = argOf('--upstream', 'http://127.0.0.1:3080')
-const EXE = join(DESKTOP, 'dist', 'DSH桌宠.exe')
+const EXE = join(DESKTOP, 'dist', 'DSH-Pet.exe')
 const CDP_PORT = Number(argOf('--cdp-port', '8823'))
 
 const results = []
@@ -181,14 +181,19 @@ if (target !== undefined) {
   let diag = null
   const deadline = Date.now() + 30000
   while (Date.now() < deadline) {
-    const raw = await evaluate('JSON.stringify({ boot: window.__desktopBoot ?? null, diag: window.__petDesktop ? window.__petDesktop.diag() : null, mode: (window.__petDesktop?.state ?? {}).mode ?? null })')
+    const raw = await evaluate(`JSON.stringify({ boot: window.__desktopBoot ?? null, diag: window.__petDesktop ? window.__petDesktop.diag() : null, mode: (window.__petDesktop?.state ?? {}).mode ?? null, root: (() => { const el = document.querySelector('[data-dsh-live2d-pet]'); if (!el) return null; const s = getComputedStyle(el); return { phase: el.getAttribute('data-phase'), layer: el.getAttribute('data-layer'), layerMode: el.getAttribute('data-layer-mode'), visibility: s.visibility, display: s.display, opacity: s.opacity }; })() })`)
     diag = JSON.parse(raw)
-    if (diag.boot?.ok === true && diag.diag?.canvas === true) break
+    if (diag.boot?.ok === true && diag.diag?.canvas === true && diag.root?.visibility === 'visible') break
     await sleep(400)
   }
-  check('页面渲染出宠物（canvas + 无脚本错误）',
-    diag.diag?.canvas === true && (diag.diag?.errors ?? []).length === 0,
-    JSON.stringify({ canvas: diag.diag?.canvas, errors: diag.diag?.errors ?? [] }).slice(0, 200))
+  // 透明壳里 canvas 在画不等于用户看得到：让位判据可能把根节点设成 hidden。
+  // 所以这里同时断言根节点真的可见、且归桌面层所有（rc4 认证问题曾让页面空白）。
+  check('页面渲染出宠物（canvas + 根节点可见 + 无脚本错误）',
+    diag.diag?.canvas === true && (diag.diag?.errors ?? []).length === 0
+      && diag.root?.visibility === 'visible' && diag.root?.display !== 'none'
+      && (diag.root?.opacity === undefined || Number(diag.root.opacity) > 0)
+      && diag.root?.layer === 'desktop',
+    JSON.stringify({ canvas: diag.diag?.canvas, errors: diag.diag?.errors ?? [], mode: diag.mode, root: diag.root }).slice(0, 360))
   socket.close()
 }
 
@@ -205,14 +210,14 @@ if (target !== undefined) {
 // ⚠️ 必须**顺序**做，不能两个实例同时跑：WebView2 的 user-data-dir 是独占的，
 // 同一个 exe 起第二份会直接退出（实测"实例数 = 1"）。所以先收掉上面那个，再起死端口那个。
 console.log('--- 收掉挂载实例，改用一个指向死端口的实例证明"挂载是真的"（不是本机兜底）')
+// `child.kill()` 只杀壳；WebView2 子进程会占着 user-data-dir，第二份起来就撞
+// 0x800700AA（现象是"第二个实例 port=0"）。按进程树收：taskkill /T /F。
+try { execFileSync('taskkill.exe', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' }) } catch { /* 已经退了 */ }
 try { child.kill() } catch { /* 已经退了 */ }
-try {
-  execFileSync('powershell.exe', [
-    '-NoProfile', '-Command',
-    "Get-Process 'DSH桌宠','dsh-pet-live2d-desktop' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; exit 0",
-  ], { stdio: 'ignore' })
-} catch { /* 收尸失败不影响结论 */ }
-await sleep(3000)
+// 壳的"已经有一只了"看的是 `%DSH_HOME%\pet-desktop.json` 的心跳（TTL 6s），不是进程表：
+// 收掉进程后马上起第二只会被单实例守卫拒绝并立刻退出（日志：已经有一只…pid …）。
+// 必须等心跳过期（留 2s 余量），否则死端口那一步永远 port=0。
+await sleep(8000)
 
 const deadExe = spawn(EXE, ['--attach', 'http://127.0.0.1:59999'], {
   env: { ...process.env, PET_DESKTOP_CDP: '8824' },
@@ -239,13 +244,9 @@ if (dead.port > 0) {
 } else {
   check('上游不可达时报错（没起来，无法断言）', false, '第二个实例没起来')
 }
+try { execFileSync('taskkill.exe', ['/pid', String(deadExe.pid), '/T', '/F'], { stdio: 'ignore' }) } catch { /* 已经退了 */ }
 try { deadExe.kill() } catch { /* 已经退了 */ }
-try {
-  execFileSync('powershell.exe', [
-    '-NoProfile', '-Command',
-    "Get-Process 'DSH桌宠','dsh-pet-live2d-desktop' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; exit 0",
-  ], { stdio: 'ignore' })
-} catch { /* 收尸失败不影响结论 */ }
+await sleep(800)
 
 const failed = results.filter((r) => !r.ok)
 console.log('---')

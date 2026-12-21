@@ -2528,6 +2528,7 @@ window.__ModuleLoader__.load({ id: "dsh-pet-live2d", factory: (require) => {
       /** Diagnostic: the release override and the held snapshot. */
       releaseDebug: () => ({
         release: releasedOverrides === null ? null : Object.keys(releasedOverrides).length,
+        releaseKeys: releasedOverrides === null ? null : Object.keys(releasedOverrides),
         releaseSample: releasedOverrides === null ? null : releasedOverrides.chuipaopao,
         held: heldParams === null ? null : Object.keys(heldParams.saved).length,
         heldSample: heldParams === null ? null : heldParams.saved.chuipaopao,

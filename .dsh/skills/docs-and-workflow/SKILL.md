@@ -224,8 +224,12 @@ GIT_CONFIG_SYSTEM=<空配置> GIT_CONFIG_GLOBAL=<临时配置>
 - 提交前：`npm run suite`（24 个 driver/测试：4 个纯 node + 20 个 CDP，约 4 分钟）；
   机器吃力时 `node run-suite.mjs --jobs 3`
 - 改了 `lib/client.js`：DSH web 里**客户端图会跟着文件变化自己重挂**（实测：改完不刷新，
-  client `Slots` 查询里就能看到新注册）—— 但**别指望它**，宿主半区（`lib/index.js`）是启动时
-  import 的，改了必须重启 `dsh web`（`InstallBundledPets` 这类启动代码不会自己重跑）。
+  client `Slots` 查询里就能看到新注册）。
+- **宿主半区 `lib/index.js`**：以前启动时 import，改了必须重启 `dsh web`。DSH 0.3.0-rc.4
+  带 `dsh-hmr`：下一次 profile recomposition 会替换「链接包目标里已改动」的宿主模块，
+  但只有配置文件变化/插件管理操作才会触发它，**改源码本身不会**。开发时改一下
+  `~/.dsh/profiles/<profile>/cordis.patch.yml` 的注释即可触发（实测 rc4 Desktop 无需重启
+  DSH，`/api/live2d-pet/*` 从旧 401 变为新 200）；无 HMR 的版本仍须重启。
 - **DSH 会话里起不了无头浏览器**（Mojo 命名管道被沙箱拦），所以套件在会话里跑不了：
   能给的只有 `probe-plugin-page-meta.mjs` 这类纯 node 检查 + 纯 node 测试。
   详见 browser-cdp skill。

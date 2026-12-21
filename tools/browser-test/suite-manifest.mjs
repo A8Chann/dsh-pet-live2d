@@ -6,6 +6,7 @@
 export const SUITE = {
   'test-speech-layout.mjs': '对白布局：锚点稳定、拖动与边缘避让、尺寸适配（纯 node）',
   'test-client-inject.mjs': 'DSH 0.3.0-rc.4 能启用客户端：会话状态子服务显式注入，不再碰未声明的 uiSession.sessionStatus（纯 node）',
+  'test-host-route-auth.mjs': '桌面端挂载模式在 DSH rc4 下能读插件 API：9 条路由显式匿名，回环围栏与非回环拒绝仍在（纯 node）',
   'test-host-sync.mjs': '随包宠物升级：老装机拿得到新的默认值，改过的一个字都不碰',
   'test-plugin-page.mjs': '官方「插件」页那一节与设置正文都渲染得出来（纯 node，不需要浏览器）',
   'test-sound.mjs': '会话提示音：宠物默认、旧宠物兜底、单相位静音与音量',

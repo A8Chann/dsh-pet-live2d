@@ -76,10 +76,16 @@ check('coming back re-tracks', retracked, 'data-gaze=' + await gaze())
 // pulled the head to full deflection, and crossing the centre flipped it from
 // full-left to full-right. That is the bug these pin down.
 const gazeAt = async (fx, fy) => {
-  // **夹到视口内**：`Input.dispatchMouseEvent` 对越界坐标会静默不送达，症状是注视值停在上
-  // 一次的值（或 0），看起来像功能坏了 —— 这个坑让本轮排查多花了好几次往返。
-  const x = Math.max(2, Math.min(win[0] - 3, Math.round(geo[0] + geo[2] * fx)))
-  const y = Math.max(2, Math.min(win[1] - 3, Math.round(geo[1] + geo[3] * fy)))
+  // **每拍重读当前几何**：DSH 页面出现/收起滚动条会改 `innerHeight`，`position: fixed`
+  // 的宠物就跟着上下挪；只拿启动时的 geo/win 快照算点，后面的探测点会偏出中心甚至落到
+  // 视口外 —— CDP 对越界坐标静默不送达，嘴部采样读到 target=0（2026-12-21 全套里两次
+  // 复现：mouthUp 的 ny 变浅、mouthDown 完全为 0；同机单跑时又偶然通过）。
+  const live = JSON.parse(await ev('JSON.stringify((() => { const r = document.querySelector("[data-dsh-live2d-pet]").getBoundingClientRect(); return { g: [r.left, r.top, r.width, r.height], w: [window.innerWidth, window.innerHeight] }; })())'))
+  const [gx, gy, gw, gh] = live.g
+  const [vw, vh] = live.w
+  // **夹到当前视口内**：越界事件不送达，症状是注视值停在上一次的值（或 0）。
+  const x = Math.max(2, Math.min(vw - 3, Math.round(gx + gw * fx)))
+  const y = Math.max(2, Math.min(vh - 3, Math.round(gy + gh * fy)))
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
   await sleep(600)
   return JSON.parse(await ev('JSON.stringify(window.__dshLive2dPet.gazeTarget())'))
@@ -269,10 +275,12 @@ check('the mouth equals 0.65·|offset| open and -0.7·ny lean at every position'
 // ⚠️ 触发点是**她的中心**，不是视口中心：跟随契约改成"相对她的像素偏移"之后，视口中心
 // 离她有上千像素（她在右下角），那是一个**满偏**的位置，不是中性位 —— 拿它验"嘴巴闭着"
 // 必然红（量到 target y = -1）。旧契约下视口中心恰好等于她中心，所以这条断言以前是对的。
+// 同样用**当前**盒子中心：滚动条出现后 fixed 的宠物会随视口高度挪位置，启动时的 geo 已过期。
+const centreNow = JSON.parse(await ev('JSON.stringify((() => { const r = document.querySelector("[data-dsh-live2d-pet]").getBoundingClientRect(); return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })())'))
 await send('Input.dispatchMouseEvent', {
   type: 'mouseMoved',
-  x: Math.round(geo[0] + geo[2] / 2),
-  y: Math.round(geo[1] + geo[3] / 2),
+  x: centreNow[0],
+  y: centreNow[1],
 })
 await sleep(700)
 const neutralTarget = JSON.parse(await ev('JSON.stringify(window.__dshLive2dPet.gazeTarget())'))

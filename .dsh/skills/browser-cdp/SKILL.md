@@ -132,7 +132,24 @@ ERROR:crashpad_client_win.cc:447] OpenProcess: 拒绝访问。 (0x5)
 （`plugins.bundle.config` 的 occupant 从无到有，`registrant: live2d-pet`）。
 `dsh-client-modules` 是按文件 `ctimeMs`/`size` 认版本的，变了就重挂整张插件图。
 
-**但宿主半区（`lib/index.js`）仍然要重启 `dsh web`** —— 那是启动时 import 的。
+**但宿主半区（`lib/index.js`）**在旧版本仍要重启 `dsh web`；DSH 0.3.0-rc.4 带 `dsh-hmr`，
+下一次 profile recomposition 可替换链接包里已改动的宿主模块（见 docs-and-workflow）。
 
 ⚠️ 桌面端是例外：壳发的是**编译进 exe 的那一份 `client.js`**（见 desktop-shell 那条），
 所以桌面端页面里看到的永远是上次构建时的客户端。
+
+## 鼠标探针要按**当前**几何算点（滚动条会改 `innerHeight`）
+
+`cdp-gaze` 的嘴部检查曾两次在全套里只挂 2 条（`mouthUp` 的 ny 变浅、`mouthDown` 的
+ny 恒为 0；同机单跑又偶然全过）。不是产品回归，也不是"帧率慢所以没到位"：
+
+- 宠物是 `position: fixed; bottom: …`。DSH 页面出现/收起**横向滚动条**时
+  `window.innerHeight` 会变，她随视口底边上下挪，`window.resize` 还会把位置夹回锚点；
+- driver 若拿启动时 `geo/win` 快照算后续探针，中心点会偏出几像素（读到的 `ny` 从 0
+  变成 0.039，嘴微微张开），更远的向下探针点甚至落到**当前视口外**；
+- CDP 对越界 `Input.dispatchMouseEvent` **静默不送达** → `gazeTarget` 停在 0（或上次值），
+  看起来像"向下不跟"。
+
+修法：`gazeAt()` 每次先读当前 `getBoundingClientRect()` / `innerWidth` / `innerHeight`，
+再把点夹进当前视口；"指针放她中心"的检查同样每拍读当前盒子中心。与工作负载无关的
+失败也要查"参考系是否过期"，不要先归到 flaky。
