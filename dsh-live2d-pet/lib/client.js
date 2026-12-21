@@ -5188,9 +5188,12 @@ window.__ModuleLoader__.load({ id: "dsh-pet-live2d", factory: (require) => {
   const previewPhaseSound = (phase) => {
     try {
       if (typeof MANIFEST.current?.id !== "string" || !PHASE_LINE_KEYS.includes(phase)) return false;
+      // 相位卡里显式选了「无声」：试听按钮已被 canPreviewPhaseSound 禁用；这里再守一层，
+      // 保证直接调用同样不会绕过它去播放默认音（返回值必须与按钮是否可点一致）。
+      const binding = phaseSoundBinding(phase);
+      if (binding === null) return false;
       stopUploadedSound();
       const volume = TUNING.soundVolume > 0 ? TUNING.soundVolume : PREVIEW_VOLUME;
-      const binding = phaseSoundBinding(phase);
       if (typeof binding === "string" && binding !== "") {
         playSoundClip(soundUrl(MANIFEST.current?.id, binding), { force: true, volume });
         return true;
@@ -10701,47 +10704,52 @@ window.__ModuleLoader__.load({ id: "dsh-pet-live2d", factory: (require) => {
   };
 
   const applyPendingInteractionWatch = (ctx) => {
-    let uiSession = null;
-    try {
-      uiSession = typeof ctx.get === "function" ? ctx.get("uiSession") : ctx.uiSession;
-    } catch {
-      uiSession = null;
-    }
-    if (!uiSession || typeof uiSession.sessionStatus?.subscribe !== "function") return;
-    const active = new Map();
-    const read = () => {
-      let statuses;
-      try { statuses = uiSession.sessionStatus.getSnapshot(); } catch { return; }
-      const next = new Map();
-      try {
-        for (const [id, status] of statuses) {
-          const interaction = status?.pendingInteraction;
-          if (interaction === undefined || interaction === null) continue;
-          const kind = interaction.kind === "approval"
-            ? "waiting"
-            : (interaction.kind === "question" || interaction.kind === "plan-review" ? "asking" : null);
-          if (kind === null) continue;
-          next.set(interaction.key ?? String(id), kind);
+    // `uiSession.sessionStatus` 是挂在 `uiSession` 下的 Cordis 子服务。不能从
+    // `ctx.get("uiSession")` 拿到的对象上直接点 `.sessionStatus`：那样绕过了注入守卫，
+    // DSH 0.3.0-rc.4 会抛 `cannot get property "uiSession.sessionStatus" without inject`，
+    // 整个客户端插件激活失败，插件页就显示"未能完成同步"且启用不了。
+    //
+    // 这里放到子作用域里显式注入两个服务：子作用域只在这个可选能力可用时才运行，
+    // 所以有它时能收到待审批/待回答提醒，没有它的老版本 DSH 也照常加载桌宠。
+    if (typeof ctx.inject !== "function") return;
+    ctx.inject(["uiSession", "uiSession.sessionStatus"], (scope) => {
+      const sessionStatus = scope.uiSession.sessionStatus;
+      if (!sessionStatus || typeof sessionStatus.subscribe !== "function") return;
+      const active = new Map();
+      const read = () => {
+        let statuses;
+        try { statuses = sessionStatus.getSnapshot(); } catch { return; }
+        const next = new Map();
+        try {
+          for (const [id, status] of statuses) {
+            const interaction = status?.pendingInteraction;
+            if (interaction === undefined || interaction === null) continue;
+            const kind = interaction.kind === "approval"
+              ? "waiting"
+              : (interaction.kind === "question" || interaction.kind === "plan-review" ? "asking" : null);
+            if (kind === null) continue;
+            next.set(interaction.key ?? String(id), kind);
+          }
+        } catch {
+          return;
         }
-      } catch {
-        return;
-      }
-      const hadAny = active.size > 0;
-      for (const [key, kind] of next) {
-        if (active.get(key) !== kind) {
-          active.set(key, kind);
-          emitLocalPhase(kind);
+        const hadAny = active.size > 0;
+        for (const [key, kind] of next) {
+          if (active.get(key) !== kind) {
+            active.set(key, kind);
+            emitLocalPhase(kind);
+          }
         }
-      }
-      for (const key of Array.from(active.keys())) {
-        if (!next.has(key)) active.delete(key);
-      }
-      if (next.size === 0 && hadAny) {
-        emitLocalPhase("thinking");
-      }
-    };
-    ctx.effect(() => uiSession.sessionStatus.subscribe(read), "live2d-pet: pending interaction watch");
-    read();
+        for (const key of Array.from(active.keys())) {
+          if (!next.has(key)) active.delete(key);
+        }
+        if (next.size === 0 && hadAny) {
+          emitLocalPhase("thinking");
+        }
+      };
+      scope.effect(() => sessionStatus.subscribe(read), "live2d-pet: pending interaction watch");
+      read();
+    });
   };
 
   function apply(ctx) {

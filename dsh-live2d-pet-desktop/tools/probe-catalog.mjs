@@ -17,7 +17,7 @@
 import { createServer } from 'node:http'
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
-import { PLUGIN } from './paths.mjs'
+import { DESKTOP, PLUGIN } from './paths.mjs'
 
 const argv = process.argv.slice(2)
 const argOf = (flag, fallback) => {
@@ -36,15 +36,15 @@ const check = (label, ok, detail) => {
 function findRustPort() {
   const explicit = argOf('--rust-port')
   if (explicit !== undefined) return Number(explicit)
-  // 进程名按**产品名**找：便携 exe 与 cargo 产物名字不一样（`DSH桌宠` / `dsh-pet-live2d-desktop`）。
+  // 进程名按**产品名**找：便携 exe（`DSH-Pet.exe`）与旧中文名 / cargo 产物名不一样。
   const output = execFileSync('powershell.exe', [
     '-NoProfile', '-NonInteractive', '-Command',
-    "$p = Get-Process 'DSH桌宠','dsh-pet-live2d-desktop' -ErrorAction SilentlyContinue | Select-Object -First 1;"
+    "$p = Get-Process 'DSH-Pet','DSH桌宠','dsh-pet-live2d-desktop' -ErrorAction SilentlyContinue | Select-Object -First 1;"
     + "if ($p) { (Get-NetTCPConnection -OwningProcess $p.Id -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1).LocalPort }",
   ], { encoding: 'utf8' })
   const port = Number(String(output).trim())
   if (!Number.isFinite(port) || port === 0) {
-    console.error('找不到壳的监听端口 —— 壳起来了吗？（进程名 DSH桌宠 或 dsh-pet-live2d-desktop）')
+    console.error('找不到壳的监听端口 —— 壳起来了吗？（进程名 DSH-Pet、DSH桌宠 或 dsh-pet-live2d-desktop）')
     process.exit(2)
   }
   return port
@@ -57,7 +57,9 @@ console.log('--- Rust 宿主端口 ' + RUST_PORT + '，JS 参照端口 ' + JS_PO
 const hostModule = await import('file:///' + join(PLUGIN, 'lib', 'index.js').replace(/\\/g, '/'))
 const jsHub = new hostModule.ActivityHub()
 hostModule.attachActivityEvents({ on() { throw new Error('no bus') } }, jsHub)
-const jsRoutes = hostModule.buildRoutes(jsHub)
+// home 必须给：声音库路由（/sound-file、/sounds）只在 buildRoutes 收到 home 时注册。
+// 指向一个不读取用户存档的占位目录（只要 non-empty string），比较的是随包声音。
+const jsRoutes = hostModule.buildRoutes(jsHub, undefined, join(DESKTOP, '.run', 'probe-catalog-js-home'))
 const jsExact = new Map(jsRoutes.filter((r) => r.kind === 'exact').map((r) => [r.path, r]))
 const jsPrefix = jsRoutes.filter((r) => r.kind === 'prefix').sort((a, b) => b.path.length - a.path.length)
 const jsServer = createServer((request, response) => {

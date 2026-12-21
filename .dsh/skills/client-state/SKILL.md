@@ -188,3 +188,35 @@ ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register(
 纯 node 布局回归：`tools/browser-test/test-speech-layout.mjs` 直接执行真实布局 effect，验证锚点、换边与缩放边界。
 浏览器验证：`tools/browser-test/cdp-speech.mjs` 读真实布局、台词与命中结果，并以失败退出码收尾；
 截图只用于人工看样式。桌面端要重建后才能使用更新的内嵌客户端。
+
+## DSH 0.3.0-rc.4：Cordis 子服务要显式注入，不能从 `ctx.get("uiSession")` 上直接点
+
+**症状**：升级到 DSH 0.3.0-rc.4 后，插件页提示「本页面的插件未能完成同步；服务端的启用状态保持不变」，
+下面是 `dsh-pet-live2d cannot get property "uiSession.sessionStatus" without inject`。服务端
+`list_bundles` 里 bundle 明明已经是 `enabled: true`、宿主行也是 `active`，只是浏览器里的客户端半区
+激活失败并回滚，于是看起来像"这个插件怎么都启用不了"。
+
+**根因**：`uiSession` 由 `UiSession` 服务提供，`sessionStatus` 是另一个插件挂在它下面的
+Cordis 子服务（`super(ctx, 'uiSession.sessionStatus')`）。`ctx.get("uiSession")` 拿到的是带
+tracker 的追踪代理；再读 `.sessionStatus` 时 Cordis 4.2.1 会按调用者的 `inject` 表检查子服务。
+插件的顶层 `inject` 只有 `["slots"]`，于是抛错。旧版/其他插件的环境里可能恰好不抛，别把
+"在别处能跑"当成没问题；rc4 的"启用"动作会走 HMR 重新挂载客户端，异常直接被插件页报出来。
+
+**正确写法**：把可选的会话状态监听放进子作用域，并同时声明父服务和子服务：
+
+```js
+ctx.inject(["uiSession", "uiSession.sessionStatus"], (scope) => {
+  const sessionStatus = scope.uiSession.sessionStatus
+  scope.effect(() => sessionStatus.subscribe(read), "live2d-pet: pending interaction watch")
+  read()
+})
+```
+
+不要写 `ctx.get("uiSession").sessionStatus`，也不要只把 `uiSession.sessionStatus` 加到顶层
+`inject` —— 后者会让没有这个子服务的老版本 DSH 整只插件都不激活；用 `ctx.inject` 子作用域，
+服务在就监听、服务没了/老版本没有就只少这一项提醒，宠物照常加载。
+
+**验证**：纯 node 回归 `tools/browser-test/test-client-inject.mjs` 用假 ctx 复现注入守卫
+（旧写法会抛同样的错，已确认测试在旧代码上失败），走真实状态表回调断言 `waiting`/`asking`/
+`thinking` 本地相位事件与取消订阅；真机验证要刷新 DSH 页面看插件页不再出现红条、桌宠重新出现。
+`node dsh-live2d-pet-desktop/tools/check-client-tdz.mjs` 也仍应通过。

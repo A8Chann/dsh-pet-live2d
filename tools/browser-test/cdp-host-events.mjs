@@ -161,8 +161,13 @@ check('queued 是短促的：回落到排队前那个相位（tool），不是�
   backToTool, 'data-phase=' + await attr('data-phase'))
 
 // --- a turn ending celebrates, then settles --------------------------------
-const turn = await api('/__emit?event=agent/turn-stopping&name=done')
-check('agent/turn-stopping drives the done phase', turn.phase === 'done', 'phase=' + turn.phase)
+// DSH 0.3.0-rc.4 的完成判定在 `agent/status=idle`（turn/end 已落盘）后读取 reason，
+// 不再用 `agent/turn-stopping` 直接宣布完成（那时本轮结果还没写进会话日志）。
+// 这个夹具没有真实会话日志，缺少 reason 时按完成处理（旧宿主降级同一条路）。
+await sleep(1700) // 等上一段 queued 短促反应回落，避免把 queued 当成本轮终态
+await api('/__emit?event=agent/status&name=idle')
+const doneArrived = await until(async () => (await attr('data-phase')) === 'done', 8000)
+check('agent/status idle after a run drives the done phase', doneArrived, 'data-phase=' + await attr('data-phase'))
 // Polled: the phase reaches the client over SSE, and under a loaded parallel
 // suite that hop is not instantaneous. Reading data-motion once raced it.
 const celebrated = await until(async () => (await attr('data-motion')) === 'BubbleGum', 8000)

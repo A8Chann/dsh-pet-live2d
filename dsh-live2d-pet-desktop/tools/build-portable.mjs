@@ -208,7 +208,7 @@ step('3/3 验证', () => {
     // 构建**会在收尾这一步报成失败，还顺手把 `run-suite` 那段跳掉。踩过一次。
     execFileSync('powershell.exe', [
       '-NoProfile', '-Command',
-      "Get-Process 'DSH桌宠','dsh-pet-live2d-desktop' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; exit 0",
+      "Get-Process 'DSH-Pet','DSH桌宠','dsh-pet-live2d-desktop' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; exit 0",
     ], { stdio: 'inherit' })
   }
   execFileSync('node', ['run-suite.mjs', '--jobs', '1'], {

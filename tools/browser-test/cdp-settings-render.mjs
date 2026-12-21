@@ -177,15 +177,14 @@ if (!applied) {
     overview = JSON.parse(await evaluate(`JSON.stringify((() => {
       const rows = [...document.querySelectorAll('#dsh-settings-probe [data-card="phases"] [data-phase]')];
       return { count: rows.length, order: rows.map((row) => row.getAttribute('data-phase')),
-        expanded: rows.filter((row) => row.hasAttribute('data-expanded')).length,
-        twoColumns: rows.length > 1 && Math.abs(rows[0].getBoundingClientRect().top - rows[1].getBoundingClientRect().top) < 2 };
+        expanded: rows.filter((row) => row.hasAttribute('data-expanded')).length };
     })())`))
     if (overview.count === 8) break
     await sleep(250)
   }
-  check('设置页八相位按工作流程成对排列、默认收起', overview.count === 8
+  check('设置页八相位按工作流程排列、默认收起', overview.count === 8
     && overview.order?.join(',') === 'thinking,tool,waiting,asking,helper,queued,done,failed'
-    && overview.expanded === 0 && overview.twoColumns, JSON.stringify(overview))
+    && overview.expanded === 0, JSON.stringify(overview))
   await evaluate(`document.querySelector('#dsh-settings-probe [data-phase="done"] [data-phase-toggle="done"]')?.click()`)
   let phaseDetails = null
   for (let i = 0; i < 20; i += 1) {
@@ -193,40 +192,44 @@ if (!applied) {
       const phase = document.querySelector('#dsh-settings-probe [data-card="phases"] [data-phase="done"]');
       const line = phase?.querySelector('[data-line-input="phase:done"]');
       const sound = phase?.querySelector('[data-phase-sound="done"]');
-      const soundControl = phase?.querySelector('[data-phase-sound-control]');
+      const soundSelect = phase?.querySelector('[data-sound-select="phase-sound:done"]');
       return { line: Boolean(line), sound: sound?.textContent,
+        soundValue: soundSelect?.value,
+        soundOptions: [...(soundSelect?.options ?? [])].map((option) => option.textContent),
         chips: [...(phase?.querySelectorAll('[data-phase-chip]') ?? [])].map((el) => el.getAttribute('data-phase-chip')),
         sections: [...(phase?.querySelectorAll('[data-phase-section-title], [data-phase-motion-head]') ?? [])].map((el) => el.textContent),
-        aligned: Boolean(line && soundControl && Math.abs(line.getBoundingClientRect().left - soundControl.getBoundingClientRect().left) < 3),
-        bubblePhaseDuplicate: Boolean(document.querySelector('#dsh-settings-probe [data-card="bubble"] [data-line-input="phase:done"]')) };
+        aligned: Boolean(line && soundSelect && Math.abs(line.getBoundingClientRect().left - soundSelect.getBoundingClientRect().left) < 3),
+        bubblePhaseDuplicate: Boolean(document.querySelector('#dsh-settings-probe [data-card="bubble"] [data-bubble-text="phase:done:0"]')) };
     })())`))
     if (phaseDetails.line) break
     await sleep(250)
   }
   check('同一相位内有气泡台词和宠物提示音，气泡卡不重复', phaseDetails.line
-    && phaseDetails.sound?.includes('660Hz') && !phaseDetails.bubblePhaseDuplicate,
+    && phaseDetails.soundValue === 'phase-done' && phaseDetails.soundOptions.includes('无声')
+    && phaseDetails.soundOptions.some((option) => option.includes('内置') && option.includes('完成'))
+    && !phaseDetails.bubblePhaseDuplicate,
   JSON.stringify(phaseDetails))
   check('相位概览展示动作/台词/音符，展开后按两块分组且输入对齐',
     phaseDetails.chips?.join(',') === 'motion,line,sound'
       && phaseDetails.sections?.[0] === '气泡与提示音'
       && phaseDetails.sections?.[1]?.startsWith('动作槽位') && phaseDetails.aligned,
     JSON.stringify(phaseDetails))
-  // 「试听」：有宠物音符的相位必须点得动，而且**点它不能连带把静音勾选框点掉** ——
+  // 「试听」：有宠物音符的相位必须点得动，而且**点它不能改掉当前选择的音源** ——
   // 它会读出声音（无头浏览器里没有声卡，只要求不抛异常），所以它当初就不该塞进
   // 那个 `<label>`（label 里的 button 点一下会把 label 的控件一起激活）。
   const previewProbe = JSON.parse(await evaluate(`JSON.stringify((() => {
     const phase = document.querySelector('#dsh-settings-probe [data-card="phases"] [data-phase="done"]');
     const button = phase?.querySelector('[data-phase-preview="done"]');
-    const checkbox = phase?.querySelector('[data-phase-sound="done"] input[type="checkbox"]');
-    const mutedBefore = checkbox?.checked === true;
+    const select = phase?.querySelector('[data-sound-select="phase-sound:done"]');
+    const soundBefore = select?.value;
     let clicked = false;
     try { button?.click(); clicked = true } catch { clicked = false }
     return { exists: Boolean(button), disabled: button?.disabled === true, clicked,
-      mutedBefore, mutedAfter: checkbox?.checked === true };
+      soundBefore, soundAfter: select?.value };
   })())`))
-  check('每相位有「试听」按钮：可点、点了不改静音状态、不抛异常',
+  check('每相位有「试听」按钮：可点、点了不改音源选择、不抛异常',
     previewProbe.exists && previewProbe.disabled === false && previewProbe.clicked
-      && previewProbe.mutedBefore === previewProbe.mutedAfter,
+      && previewProbe.soundBefore === previewProbe.soundAfter,
     JSON.stringify(previewProbe))
   if (phaseDetails.line) {
     const narrow = JSON.parse(await evaluate(`JSON.stringify((() => {
@@ -236,19 +239,20 @@ if (!applied) {
       const phase = host.querySelector('[data-phase="done"]');
       const summary = [...phase.querySelectorAll('[data-phase-chip]')];
       const input = phase.querySelector('[data-line-input="phase:done"]');
-      const notes = phase.querySelector('[data-phase-sound-control]');
-      const upload = phase.querySelector('[data-phase-upload="done"]');
+      const soundBox = phase.querySelector('[data-phase-sound="done"]');
+      const select = phase.querySelector('[data-sound-select="phase-sound:done"]');
+      const preview = phase.querySelector('[data-phase-preview="done"]');
       const right = phase.getBoundingClientRect().right + 1;
       const result = { rows: new Set(summary.map((el) => Math.round(el.getBoundingClientRect().top))).size,
         inputWidth: input.getBoundingClientRect().width,
-        contained: [summary[2], input, notes, upload].every((el) => el.getBoundingClientRect().right <= right) };
+        selectWidth: select.getBoundingClientRect().width,
+        contained: [summary[2], input, soundBox, select, preview].every((el) => el.getBoundingClientRect().right <= right) };
       host.style.width = prior;
       return result;
     })())`))
-    check('窄面板相位概览、台词和音符不溢出', narrow.rows >= 1
-      && narrow.inputWidth >= 70 && narrow.contained, JSON.stringify(narrow))
+    check('窄面板相位概览、台词和提示音下拉不溢出', narrow.rows >= 1
+      && narrow.inputWidth >= 70 && narrow.selectWidth >= 60 && narrow.contained, JSON.stringify(narrow))
 
-    const checkbox = '#dsh-settings-probe [data-phase="done"] [data-phase-sound="done"] input[type="checkbox"]'
     const clickControl = async (selector) => {
       const point = JSON.parse(await evaluate(`JSON.stringify((() => {
         const target = document.querySelector(${JSON.stringify(selector)});
@@ -260,85 +264,60 @@ if (!applied) {
       await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: point.x, y: point.y, button: 'left', buttons: 1, clickCount: 1 })
       await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: point.x, y: point.y, button: 'left', buttons: 0, clickCount: 1 })
     }
-    const sample = Buffer.alloc(46)
-    sample.write('RIFF', 0); sample.writeUInt32LE(38, 4); sample.write('WAVEfmt ', 8)
-    sample.writeUInt32LE(16, 16); sample.writeUInt16LE(1, 20); sample.writeUInt16LE(1, 22)
-    sample.writeUInt32LE(8000, 24); sample.writeUInt32LE(16000, 28)
-    sample.writeUInt16LE(2, 32); sample.writeUInt16LE(16, 34)
-    sample.write('data', 36); sample.writeUInt32LE(2, 40)
-    const fileInput = '#dsh-settings-probe [data-phase="done"] [data-upload-input="done"]'
-    await evaluate(`(() => {
-      const input = document.querySelector(${JSON.stringify(fileInput)});
-      const transfer = new DataTransfer();
-      transfer.items.add(new File(['not an audio file'], 'bad.wav', { type: 'audio/wav' }));
-      input.files = transfer.files;
-      input.dispatchEvent(new Event('change', { bubbles: true }));
-    })()`)
-    let uploadError = ''
-    for (let i = 0; i < 30 && !uploadError.includes('不受支持'); i += 1) {
-      uploadError = await evaluate('document.querySelector("#dsh-settings-probe [data-upload-error=done]")?.textContent') ?? ''
-      if (!uploadError.includes('不受支持')) await sleep(100)
-    }
-    check('错误音频被拒绝并在相位内说明原因', uploadError.includes('不受支持'), uploadError)
-    const initiated = await evaluate(`(() => {
-      const input = document.querySelector(${JSON.stringify(fileInput)});
-      if (!input) return false;
-      const raw = atob(${JSON.stringify(sample.toString('base64'))});
-      const bytes = Uint8Array.from(raw, (char) => char.charCodeAt(0));
-      const transfer = new DataTransfer();
-      transfer.items.add(new File([bytes], 'done.wav', { type: 'audio/wav' }));
-      input.files = transfer.files;
-      input.dispatchEvent(new Event('change', { bubbles: true }));
+    // 3.7.0 起相位提示音不再用「上传音频 + 静音复选框」那一套：音源从「声音库」里选：
+    // 默认（宠物音符 / 内置）/ 某段声音 / 无声。这里验「无声」真的成为该相位的有效绑定、
+    // 试听随之禁用、覆盖写进共享设置；再选回默认就恢复音符并清掉无声覆盖。
+    const soundSelect = '#dsh-settings-probe [data-phase="done"] [data-sound-select="phase-sound:done"]'
+    const phaseChip = '#dsh-settings-probe [data-phase="done"] [data-phase-chip="sound"]'
+    const phasePreview = '#dsh-settings-probe [data-phase="done"] [data-phase-preview="done"]'
+    const pickSound = async (value) => (await evaluate(`(() => {
+      const select = document.querySelector(${JSON.stringify(soundSelect)});
+      if (select === null) return false;
+      Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set.call(select, ${JSON.stringify(value)});
+      select.dispatchEvent(new Event('change', { bubbles: true }));
       return true;
-    })()`)
-    let uploaded = null
-    for (let i = 0; i < 30 && !uploaded; i += 1) {
-      const status = await (await fetch(BASE + '/api/live2d-pet/sound/ds-whale-girl')).json()
-      uploaded = status.sounds?.done
-      if (!uploaded) await sleep(100)
+    })()`)) === true
+    check('相位音源下拉能选「无声」', await pickSound('__none__'))
+    let mutedSummary = ''
+    let mutedBinding = undefined
+    for (let i = 0; i < 20; i += 1) {
+      mutedSummary = await evaluate(`String(document.querySelector(${JSON.stringify(phaseChip)})?.textContent ?? '')`)
+      mutedBinding = await evaluate('window.__dshLive2dPet.effectiveBubbles().phase.done.sound')
+      if (mutedSummary.includes('无声') && mutedBinding === null) break
+      await sleep(100)
     }
-    check('设置页能给当前宠物的 done 相位上传 WAV', initiated === true
-      && uploaded?.mime === 'audio/wav' && uploaded.bytes === sample.length, JSON.stringify(uploaded))
-    let uploadedSummary = ''
-    for (let i = 0; i < 30 && !uploadedSummary.includes('已上传'); i += 1) {
-      uploadedSummary = await evaluate('document.querySelector("#dsh-settings-probe [data-phase=done] [data-phase-chip=sound]")?.textContent') ?? ''
-      if (!uploadedSummary.includes('已上传')) await sleep(100)
-    }
-    check('上传成功后相位概览即时显示已上传', uploadedSummary.includes('已上传'), String(uploadedSummary))
-    if (uploadedSummary.includes('已上传')) await clickControl('#dsh-settings-probe [data-phase="done"] [data-upload-reset="done"]')
-    else await fetch(BASE + '/api/live2d-pet/sound/ds-whale-girl/done', {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'reset' }),
-    })
-    let removed = false
-    for (let i = 0; i < 30 && !removed; i += 1) {
-      const status = await (await fetch(BASE + '/api/live2d-pet/sound/ds-whale-girl')).json()
-      removed = status.sounds?.done === undefined
-      if (!removed) await sleep(100)
-    }
-    check('移除上传音频后恢复宠物音符', removed)
-    await clickControl(checkbox)
-    const muted = await evaluate(`String(document.querySelector(${JSON.stringify(checkbox)})?.checked === false)`)
-    const muteSummary = await evaluate('document.querySelector("#dsh-settings-probe [data-phase=done] [data-phase-chip=sound]")?.textContent')
-    check('单独静音 done 后相位概览立即显示已静音', muted === 'true'
-      && muteSummary?.includes('已静音'), JSON.stringify({ muted, muteSummary }))
+    check('选「无声」后相位概览立即显示无声', mutedSummary.includes('无声'), String(mutedSummary))
+    check('选「无声」后该相位有效音源是 null（不是 undefined）',
+      mutedBinding === null, JSON.stringify(mutedBinding))
+    const previewDisabled = await evaluate(`document.querySelector(${JSON.stringify(phasePreview)})?.disabled === true`)
+    check('无声相位的试听按钮被禁用', previewDisabled === true, String(previewDisabled))
     let storedMute = false
     for (let i = 0; i < 20 && !storedMute; i += 1) {
       const shared = await (await fetch(BASE + '/api/live2d-pet/settings')).json()
-      storedMute = Array.isArray(shared.overrides?.sounds?.done)
-        && shared.overrides.sounds.done.length === 0
+      storedMute = Object.values(shared.overrides?.bubbles ?? {}).some((table) => table?.phase?.done?.sound === null)
       if (!storedMute) await sleep(100)
     }
-    check('单相位静音写进跨窗口共享设置', storedMute)
-    await clickControl(checkbox)
-    const restored = await evaluate(`String(document.querySelector(${JSON.stringify(checkbox)})?.checked === true)`)
-    check('再次开启 done 恢复宠物默认音符', restored === 'true', String(restored))
+    check('单相位无声写进跨窗口共享设置', storedMute)
+    check('相位音源下拉能选回默认', await pickSound(''))
+    let restoredSummary = ''
+    let restoredBinding = null
+    for (let i = 0; i < 20; i += 1) {
+      restoredSummary = await evaluate(`String(document.querySelector(${JSON.stringify(phaseChip)})?.textContent ?? '')`)
+      restoredBinding = await evaluate('window.__dshLive2dPet.effectiveBubbles().phase.done.sound')
+      if (!restoredSummary.includes('无声') && restoredBinding === undefined) break
+      await sleep(100)
+    }
+    check('选回默认后概览恢复宠物提示音状态', !restoredSummary.includes('无声'), String(restoredSummary))
+    check('选回默认后有效音源不再带无声绑定',
+      restoredBinding === undefined, JSON.stringify(restoredBinding))
     let storedRestore = false
     for (let i = 0; i < 20 && !storedRestore; i += 1) {
       const shared = await (await fetch(BASE + '/api/live2d-pet/settings')).json()
-      storedRestore = shared.overrides?.sounds?.done === undefined
+      storedRestore = Object.values(shared.overrides?.bubbles ?? {})
+        .every((table) => table?.phase?.done?.sound !== null)
       if (!storedRestore) await sleep(100)
     }
-    check('恢复宠物音符会从共享设置删掉覆盖', storedRestore)
+    check('恢复默认音源会从共享设置清掉无声覆盖', storedRestore)
     const line = '#dsh-settings-probe [data-phase="done"] [data-line-input="phase:done"]'
     const originalLine = await evaluate(`document.querySelector(${JSON.stringify(line)})?.value`)
     await evaluate(`(() => {
@@ -371,7 +350,8 @@ if (!applied) {
       let lineRestored = false
       for (let i = 0; i < 20 && !lineRestored; i += 1) {
         const shared = await (await fetch(BASE + '/api/live2d-pet/settings')).json()
-        lineRestored = shared.overrides?.lines?.phase?.done === undefined
+        lineRestored = Object.values(shared.overrides?.bubbles ?? {})
+          .every((table) => table?.phase?.done === undefined)
         if (!lineRestored) await sleep(100)
       }
       check('恢复台词会从共享设置删掉覆盖', lineRestored)

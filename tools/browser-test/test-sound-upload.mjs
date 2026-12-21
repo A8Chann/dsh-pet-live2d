@@ -1,7 +1,7 @@
 // 上传音频宿主路由：用私有 HOME + 随机回环端口验证路径、类型、大小和恢复默认。
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { mkdtempSync, readFileSync, realpathSync, rmdirSync, rmSync, symlinkSync } from 'node:fs'
+import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
 import { once } from 'node:events'
@@ -95,10 +95,14 @@ try {
   assert.equal((await request(soundPath)).status, 404, '移除后恢复宠物音符')
   assert.equal((await (await request('/api/live2d-pet/sound/ds-whale-girl')).json()).sounds.done, undefined)
   // 目录软链不许成为任意文件的读写通道。
+  // 声音库在第一次扫描旧上传音频时会落一份 `<pet>.sounds.json` 元数据，所以 reset 之后
+  // 目录里仍可能有这个文件（不是上传音频残留）。这里要整目录换成软链，先清掉本测试的产物。
   const soundDir = join(home, 'pet-sounds')
-  assert.equal(realpathSync(soundDir), join(root, 'pet-sounds'), '只替换本测试的空音频目录')
-  rmdirSync(soundDir)
-  symlinkSync(PLUGIN, soundDir, 'dir')
+  assert.equal(realpathSync(soundDir), join(root, 'pet-sounds'), '只替换本测试产生的音频目录')
+  rmSync(soundDir, { recursive: true, force: true })
+  // Windows 普通用户没有创建目录符号链接的权限；junction 等价地提供一个「目录是链接」的输入，
+  // 而宿主侧的 lstat/isSymbolicLink 守卫对两者都要拒绝。
+  symlinkSync(PLUGIN, soundDir, process.platform === 'win32' ? 'junction' : 'dir')
   assert.equal((await post(soundPath, { base64: wav.toString('base64') })).status, 500)
   assert.equal((await request(soundPath)).status, 404)
   console.log('PASS: audio upload, read, per-pet status, reset, rejection, symlink fence')

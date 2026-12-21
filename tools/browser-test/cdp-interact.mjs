@@ -112,7 +112,10 @@ check('台词字段清单读得到（否则下面的"都有输入框"会空洞�
   fields !== null && Array.isArray(fields.plain) && fields.plain.length >= 7, JSON.stringify(fields))
 const missing = []
 for (const key of (fields?.plain ?? [])) {
-  const found = await ev('document.querySelector("#dsh-settings-probe [data-line-input=\\"' + key + '\\"]") !== null')
+  // 气泡卡现在是「一句文本 + 一段声音」的卡片列表，文本输入按 `<key>:<序号>` 标记；
+  // 每组的第 0 条就是原台词字段的入口。
+  const selector = '#dsh-settings-probe [data-bubble-text="' + key + ':0"]'
+  const found = await ev('document.querySelector(' + JSON.stringify(selector) + ') !== null')
   if (found !== true) missing.push(key)
 }
 for (const key of (fields?.phase ?? [])) {
@@ -436,12 +439,18 @@ check('转晕会演「晕晕」（表情真的写进模型）', cheekHit,
   'Cheek77=' + await ev('window.__dshLive2dPet.drawn("Cheek77")'))
 
 // --- 台词可改：改了之后真的说新的 -------------------------------------------
-check('改得了「被转晕」的台词', (await setInput('#dsh-settings-probe [data-line-input="spin"]', '测试专用台词')) === true)
+check('改得了「被转晕」的台词', (await setInput('#dsh-settings-probe [data-bubble-text="spin:0"]', '测试专用台词')) === true)
 await sleep(400)
 const edited = await ev('JSON.stringify(window.__dshLive2dPet.effectiveLines().spin)')
 check('改台词之后有效台词跟着变', String(edited).includes('测试专用台词'), edited)
-check('台词覆盖进了同一份设置存档',
-  String(await ev('JSON.stringify(window.__dshLive2dPet.settingsOverrides().lines)')).includes('spin'))
+// 3.7.0 起台词覆盖按宠物存在 `bubbles.<pet>.<组>` 里（旧 `lines` 只读兼容）；同时会异步写宿主。
+// 断言宿主同一份存档收到，而不是只看本页内存或 localStorage。
+const storedLine = await until(async () => {
+  const saved = await json(`fetch('/api/live2d-pet/settings', { cache: 'no-store' }).then((r) => r.json()).then((x) => JSON.stringify(x.overrides?.bubbles ?? null))`)
+  return JSON.stringify(saved).includes('测试专用台词')
+}, 6000)
+check('台词覆盖进了同一份设置存档', storedLine,
+  String(await ev('JSON.stringify(window.__dshLive2dPet.settingsOverrides())')))
 
 const errors = await pageErrors(ev)
 check('页面里没有未捕获异常', errors.length === 0, JSON.stringify(errors).slice(0, 240))
